@@ -51,6 +51,8 @@ export interface FakeGatewaySetup {
   failWith?: number;
   /** The proxy's hash of the key, which /key/info reports and the daily activity filters by. */
   keyId?: string;
+  /** Routes whose connection the proxy drops, as one that can't be reached. */
+  hangsUpOn?: string[];
   /** Routes the key may not read, which the proxy answers 403, as one outside the key's allowed routes. */
   refusesRoutes?: string[];
   /** The key's budget, as /key/info reports it. */
@@ -105,6 +107,7 @@ export async function startFakeGateway(initial: FakeGatewaySetup) {
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? "/", "http://gateway");
     calls.push(url);
+    if (setup.hangsUpOn?.includes(url.pathname)) return request.socket.destroy();
     if (setup.failWith) return answer(response, setup.failWith, { error: { message: `failing with key ${setup.key}` } });
     if (url.pathname === "/health/readiness") return answer(response, 200, { status: "healthy", litellm_version: setup.version ?? "1.99.0" });
     if (request.headers.authorization !== `Bearer ${setup.key}`) return answer(response, 401, { error: { message: "Authentication Error" } });

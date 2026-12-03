@@ -104,15 +104,16 @@ const fetchFrom = (target: string, key: string) =>
 
 /**
  * Whether the gateway still takes the key, which every valid key may ask /key/info: a refusal elsewhere can be the
- * route's, such as /spend/* for a key without the spend routes. A gateway that can't be asked counts as taking it.
+ * route's, such as /spend/* for a key without the spend routes. "unknown" when the gateway couldn't be asked.
  */
-async function takesKey(base: string, key: string): Promise<boolean> {
+async function takesKey(base: string, key: string): Promise<"taken" | "refused" | "unknown"> {
   try {
     const response = await fetchFrom(`${base}/key/info`, key);
     await response.body?.cancel();
-    return !isRefusal(response.status);
+    if (isRefusal(response.status)) return "refused";
+    return response.ok ? "taken" : "unknown";
   } catch {
-    return true;
+    return "unknown";
   }
 }
 
@@ -124,9 +125,18 @@ interface Answer {
 
 /**
  * Asks the gateway with the profile's key. A key its command printed that the gateway refuses is run again, and the
- * request sent once more, only when the key had worked before; a route that answers without a key proves nothing of it.
+ * request sent once more, only when the key had worked before. A refusal of the route alone keeps the key.
  */
-async function ask(address: GatewayAddress, path: string, query: Record<string, string | number> = {}, routeNeedsKey = true, retried = false): Promise<Answer> {
+interface Asking {
+  query?: Record<string, string | number>;
+  /** False for a route that answers without a key, whose answer proves nothing of it. */
+  routeNeedsKey?: boolean;
+  /** The request was sent once already, with the key a rotation replaced. */
+  retried?: boolean;
+}
+
+async function ask(address: GatewayAddress, path: string, asking: Asking = {}): Promise<Answer> {
+  const { query = {}, routeNeedsKey = true, retried = false } = asking;
   const base = baseOf(address.url);
   const search = new URLSearchParams(Object.entries(query).map(([name, value]) => [name, String(value)]));
   const target = `${base}${path}${search.size > 0 ? `?${search}` : ""}`;
@@ -140,12 +150,12 @@ async function ask(address: GatewayAddress, path: string, query: Record<string, 
   }
   if (run && isRefusal(response.status)) {
     await response.body?.cancel();
-    const keyRefused = run.spent || path === "/key/info" || !(await takesKey(base, sent));
-    if (keyRefused) {
+    const verdict = run.spent || path === "/key/info" ? "refused" : await takesKey(base, sent);
+    if (verdict === "refused") {
       const rotated = run.accepted;
       refused(address.key, run);
-      if (rotated && !retried) return ask(address, path, query, routeNeedsKey, true);
-    } else run.accepted = true;
+      if (rotated && !retried) return ask(address, path, { ...asking, retried: true });
+    } else if (verdict === "taken") run.accepted = true;
     throw problemOfStatus(response.status, path, base);
   }
   if (!response.ok) {
@@ -158,11 +168,11 @@ async function ask(address: GatewayAddress, path: string, query: Record<string, 
   return { answer, sent };
 }
 
-const getJson = async (address: GatewayAddress, path: string, query: Record<string, string | number> = {}) => (await ask(address, path, query)).answer;
+const getJson = async (address: GatewayAddress, path: string, query: Record<string, string | number> = {}) => (await ask(address, path, { query })).answer;
 
 /** The proxy's version, from its readiness check; null when it doesn't say. */
 export async function versionOf(address: GatewayAddress): Promise<string | null> {
-  return textOf((await ask(address, "/health/readiness", {}, false)).answer.litellm_version);
+  return textOf((await ask(address, "/health/readiness", { routeNeedsKey: false })).answer.litellm_version);
 }
 
 /** The key as the proxy knows it; its id is the proxy's hash of it, never the key itself, which a proxy may echo back. */

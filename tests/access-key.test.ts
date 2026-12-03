@@ -23,6 +23,20 @@ function keyCommand(name: string, key: string) {
   };
 }
 
+/** A child the command starts notes its pid here, so the test can see whether it still runs. */
+function childNoted(name: string) {
+  const pidFile = join(folder, `${name}.pid`);
+  const running = () => {
+    try {
+      process.kill(Number(readFileSync(pidFile, "utf8")), 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { pidFile, stopped: async () => !(await until(running, (still) => !still)) };
+}
+
 function storageInMemory(): CanvasPluginStorage {
   const kept = new Map<string, unknown>();
   return { get: (key) => structuredClone(kept.get(key)), set: (key, value) => (value === undefined ? kept.delete(key) : kept.set(key, structuredClone(value))) };
@@ -63,10 +77,19 @@ afterAll(async () => {
 
 describe("the key's command", () => {
   test("is stopped with the children it started once its time is up", async () => {
+    const child = childNoted("waited");
     const started = Date.now();
-    await expect(keyPrintedBy("sleep 4.321; echo sk-late", 300)).rejects.toThrow("The access key's command didn't finish within 0.3 seconds.");
+    await expect(keyPrintedBy(`sleep 30 & echo $! > '${child.pidFile}'; wait; echo sk-late`, 300)).rejects.toThrow("The access key's command didn't finish within 0.3 seconds.");
     expect(Date.now() - started).toBeLessThan(2000);
-    expect(Bun.spawnSync(["pgrep", "-f", "sleep 4.321"]).exitCode).toBe(1);
+    expect(await child.stopped()).toBe(true);
+  });
+
+  test("a child it leaves running once it exits gets a moment, then is stopped, and the key counts", async () => {
+    const child = childNoted("left");
+    const started = Date.now();
+    expect(await keyPrintedBy(`(sleep 30 & echo $! > '${child.pidFile}'); echo sk-left-a-child`, 2000)).toBe("sk-left-a-child");
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(await child.stopped()).toBe(true);
   });
 
   test("says why it gave no key, without what it printed", async () => {
@@ -128,6 +151,27 @@ describe("the statusline with a key written as !command", () => {
     expect(askedWithNewId).toBe(true);
     expect(keychain.runs()).toBe(2);
     gateway.change({ userId: undefined, refusesRoutes: [] });
+  });
+
+  test("a key refused by a route while /key/info can't be reached is kept but not taken as working, so its refusal later runs nothing at once", async () => {
+    gateway.change({ key: "sk-probe-1", hangsUpOn: ["/key/info"], refusesRoutes: ["/spend/logs/v2"] });
+    const keychain = keyCommand("probe", "sk-probe-1");
+    const probedBefore = callsTo("/key/info").length;
+    await until(
+      () => (statuslineOf("probe", keychain.command), callsTo("/spend/logs/v2").length > 0 && callsTo("/key/info").length - probedBefore >= 2),
+      Boolean,
+    );
+    expect(keychain.runs()).toBe(1);
+
+    keychain.rotate("sk-probe-2");
+    gateway.change({ key: "sk-probe-2", hangsUpOn: [], refusesRoutes: [] });
+    const askedBefore = callsTo("/key/info").length;
+    await turnEnded("probe", keychain.command);
+    await until(
+      () => (statuslineOf("probe", keychain.command), callsTo("/key/info").length),
+      (count) => count > askedBefore,
+    );
+    expect(keychain.runs()).toBe(1);
   });
 
   test("a key that never worked isn't run again on the next refresh", async () => {

@@ -14,7 +14,7 @@ In Mirador's **Profiles**, open a profile's **Plugins** tab and turn **LiteLLM**
   !security find-generic-password -s ANTHROPIC_AUTH_TOKEN -w
   ```
   It runs once and keeps the key in memory. When the proxy refuses a key that worked before, the command runs again at once, for a key that was rotated; a key that never worked, or a command that failed, runs again at most once a minute, and on each **Test connection**. A refusal of one route only, such as `/spend/*` for a key without the spend routes, keeps the key. A command that fails, prints nothing or takes over 10 seconds shows as the statusline's warning, with its exit code and the first line it wrote to stderr; one that takes too long is stopped with every process it started.
-  The command runs with the environment Mirador's host started with, not the profile's Launch environment, which Claude Code's `apiKeyHelper` sees: a command such as `!cat "$KEY_FILE"` gets nothing of a `KEY_FILE` set only in the Launch environment.
+  It works on macOS and Linux, where it runs in `/bin/sh`. The command runs with the environment Mirador's host started with, not the profile's Launch environment, which Claude Code's `apiKeyHelper` sees: a command such as `!cat "$KEY_FILE"` gets nothing of a `KEY_FILE` set only in the Launch environment.
 - **Test connection** asks the proxy with what the form holds, saved or not, and says which key it reached it with and what you spent today.
 - Each figure of the statusline has its own switch.
 

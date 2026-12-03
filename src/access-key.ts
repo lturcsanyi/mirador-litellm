@@ -22,27 +22,52 @@ export interface KeyRun {
 
 const runsOfCommands = new Map<string, KeyRun>();
 
+/** After the command exits, how long a child it left behind may keep its output open before the group is killed. */
+const PIPES_GRACE_MS = 200;
+
+/** A pipe read as it comes, so what it held is there even when the process group is killed before it closes. */
+function readAsItComes(stream: ReadableStream<Uint8Array>) {
+  const chunks: Uint8Array[] = [];
+  const done = (async () => {
+    for await (const chunk of stream) chunks.push(chunk);
+  })().catch(() => {});
+  return { done, text: () => Buffer.concat(chunks).toString("utf8") };
+}
+
+function killGroup(pid: number) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // The group has ended already.
+  }
+}
+
 /**
  * What the command prints, run in a process group of its own, which is killed as a whole after `timeoutMs`: a child of
- * the command that holds its output would keep it waiting otherwise.
+ * the command that holds its output would keep it waiting otherwise. A child it leaves running once it exits, such as
+ * `(sleep 30 &)`, gets PIPES_GRACE_MS, and the exit code judges the run.
  */
 export async function keyPrintedBy(command: string, timeoutMs = COMMAND_MS): Promise<string> {
+  if (process.platform === "win32") throw new GatewayProblem("An access key written as !command works on macOS and Linux only.");
   const run = Bun.spawn(["/bin/sh", "-c", command], { stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  const printed = readAsItComes(run.stdout);
+  const complaint = readAsItComes(run.stderr);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    try {
-      process.kill(-run.pid, "SIGKILL");
-    } catch {
-      // The group has ended already.
-    }
+    killGroup(run.pid);
   }, timeoutMs);
-  const [printed, complaint, exitCode] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]).finally(() => clearTimeout(timer));
+  const exitCode = await run.exited;
+  clearTimeout(timer);
+  const pipesClosed = Promise.all([printed.done, complaint.done]);
+  await Promise.race([pipesClosed, Bun.sleep(PIPES_GRACE_MS)]);
+  killGroup(run.pid);
+  await pipesClosed;
   if (timedOut) throw new GatewayProblem(`The access key's command didn't finish within ${timeoutMs / 1000} seconds.`);
   if (run.signalCode) throw new GatewayProblem(`The access key's command was stopped by ${run.signalCode}.`);
-  const firstLine = complaint.trim().split("\n")[0]?.slice(0, 200);
+  const firstLine = complaint.text().trim().split("\n")[0]?.slice(0, 200);
   if (exitCode !== 0) throw new GatewayProblem(`The access key's command failed (exit ${exitCode})${firstLine ? `: ${firstLine}` : "."}`);
-  const key = printed.trim();
+  const key = printed.text().trim();
   if (!key) throw new GatewayProblem("The access key's command printed nothing.");
   return key;
 }
