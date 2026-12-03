@@ -8,12 +8,13 @@ A [Mirador](https://github.com/sodre90/mirador) plugin for profiles whose agent 
 
 In Mirador's **Profiles**, open a profile's **Plugins** tab and turn **LiteLLM** on. Off, the profile's conversations get nothing of the plugin.
 
-- **Gateway URL** and **Access key**: left empty, they read `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the profile's Launch environment, which is where a Claude Code profile on a proxy already has them. `$NAME` reads another variable of that environment, such as `$LLM_GATEWAY_KEY`. An OpenAI-style address ending in `/v1` works too.
+- **Gateway URL** and **Access key**: left empty, they read `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the profile's Launch environment, which is where a Claude Code profile on a proxy already has them. `$NAME` reads another variable of that environment, such as `$LLM_GATEWAY_KEY`. An OpenAI-style address ending in `/v1` works too. While the gateway is on and either one reads nothing, the profile's Plugins tab says LiteLLM needs setup.
 - **Access key** as `!command`: the plugin runs the command and sends what it prints, such as a key kept in the macOS keychain, where Claude Code's `apiKeyHelper` reads it too:
   ```
   !security find-generic-password -s ANTHROPIC_AUTH_TOKEN -w
   ```
-  It runs once and keeps the key in memory until the proxy refuses it, then runs again, for a key that was rotated. A command that fails, prints nothing or takes over 10 seconds shows as the statusline's warning, with its exit code and the first line it wrote to stderr. While the gateway is on and either one reads nothing, the profile's Plugins tab says LiteLLM needs setup.
+  It runs once and keeps the key in memory. When the proxy refuses a key that worked before, the command runs again at once, for a key that was rotated; a key that never worked, or a command that failed, runs again at most once a minute, and on each **Test connection**. A refusal of one route only, such as `/spend/*` for a key without the spend routes, keeps the key. A command that fails, prints nothing or takes over 10 seconds shows as the statusline's warning, with its exit code and the first line it wrote to stderr; one that takes too long is stopped with every process it started.
+  The command runs with the environment Mirador's host started with, not the profile's Launch environment, which Claude Code's `apiKeyHelper` sees: a command such as `!cat "$KEY_FILE"` gets nothing of a `KEY_FILE` set only in the Launch environment.
 - **Test connection** asks the proxy with what the form holds, saved or not, and says which key it reached it with and what you spent today.
 - Each figure of the statusline has its own switch.
 

@@ -49,6 +49,10 @@ export interface FakeGatewaySetup {
   echoesKey?: boolean;
   /** Answers every call with this status instead. */
   failWith?: number;
+  /** The proxy's hash of the key, which /key/info reports and the daily activity filters by. */
+  keyId?: string;
+  /** Routes the key may not read, which the proxy answers 403, as one outside the key's allowed routes. */
+  refusesRoutes?: string[];
   /** The key's budget, as /key/info reports it. */
   budget?: { max: number; spent: number; duration: string; resetAt: string };
 }
@@ -104,10 +108,11 @@ export async function startFakeGateway(initial: FakeGatewaySetup) {
     if (setup.failWith) return answer(response, setup.failWith, { error: { message: `failing with key ${setup.key}` } });
     if (url.pathname === "/health/readiness") return answer(response, 200, { status: "healthy", litellm_version: setup.version ?? "1.99.0" });
     if (request.headers.authorization !== `Bearer ${setup.key}`) return answer(response, 401, { error: { message: "Authentication Error" } });
+    if (setup.refusesRoutes?.includes(url.pathname)) return answer(response, 403, { error: { message: "Route not allowed" } });
     if (url.pathname === "/key/info") {
       const budget = setup.budget;
       return answer(response, 200, {
-        key: setup.echoesKey ? setup.key : "hashed-key-id",
+        key: setup.echoesKey ? setup.key : (setup.keyId ?? "hashed-key-id"),
         info: {
           key_alias: setup.alias ?? "laptop",
           user_id: setup.userId === undefined ? "user-1" : setup.userId,

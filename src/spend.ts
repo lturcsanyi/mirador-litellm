@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { accessKeyOf } from "./access-key.ts";
 import { addDays, dayOf, earliestOf, periodsOf } from "./calendar.ts";
 import { Fetched } from "./fetched.ts";
 import { dailySpendOf, keyInfoOf, sessionRequestsOf, type DaySpend, type GatewayAddress, type KeyInfo, type LoggedRequest } from "./gateway.ts";
@@ -22,7 +23,8 @@ export interface GatewaySpend {
 export class Gateway {
   readonly id: string;
   readonly spend: Fetched<GatewaySpend>;
-  private key: { info: KeyInfo; at: number } | null = null;
+  /** The key's info, with the key it was asked with: a command's key that was rotated has info of its own. */
+  private key: { info: KeyInfo; at: number; sent: string } | null = null;
 
   constructor(
     readonly address: GatewayAddress,
@@ -34,16 +36,20 @@ export class Gateway {
   }
 
   private async keyInfo(): Promise<KeyInfo> {
-    if (this.key && this.now() - this.key.at < KEY_INFO_EVERY_MS) return this.key.info;
+    const sent = await accessKeyOf(this.address.key);
+    if (this.key?.sent === sent && this.now() - this.key.at < KEY_INFO_EVERY_MS) return this.key.info;
     const info = await keyInfoOf(this.address);
-    this.key = { info, at: this.now() };
+    this.key = { info, at: this.now(), sent };
     return info;
   }
 
-  private async loadSpend(): Promise<GatewaySpend> {
+  /** A command's key rotated during the load asked with the old key's id, so the load starts over once with the new key's info. */
+  private async loadSpend(again = true): Promise<GatewaySpend> {
     const key = await this.keyInfo();
     const periods = periodsOf(this.now());
-    return { key, days: await dailySpendOf(this.address, key, earliestOf(periods), addDays(periods.today, 1)) };
+    const days = await dailySpendOf(this.address, key, earliestOf(periods), addDays(periods.today, 1));
+    if (again && (await accessKeyOf(this.address.key)) !== this.key?.sent) return this.loadSpend(false);
+    return { key, days };
   }
 }
 

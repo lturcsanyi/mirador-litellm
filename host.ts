@@ -1,4 +1,5 @@
 import type { CanvasHost, CanvasPluginStorage, PluginWindowContext, ProfilesSettings, StatuslineChip } from "./mirador/api.ts";
+import { rerunIfSpent } from "./src/access-key.ts";
 import { addDays, dayOf } from "./src/calendar.ts";
 import { chipsOf, money, problemChip, type ShownFigures } from "./src/chips.ts";
 import { baseOf, dailySpendOf, keyInfoOf, versionOf, type GatewayAddress } from "./src/gateway.ts";
@@ -109,6 +110,7 @@ const litellm: CanvasHost = {
   async checkProfile(setting) {
     const address = addressOf(setting);
     if (!address) throw new Error(SETUP_HINT);
+    rerunIfSpent(address.key);
     const [version, key] = await Promise.all([versionOf(address).catch(() => null), keyInfoOf(address)]);
     const today = dayOf(Date.now());
     const days = await dailySpendOf(address, key, today, addDays(today, 1));
