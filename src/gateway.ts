@@ -1,6 +1,7 @@
+import { accessKeyOf, commandOf, forgetAccessKey } from "./access-key.ts";
 import type { Day } from "./calendar.ts";
 
-/** Where a profile's gateway answers, and the key it reads with. The key never leaves the host. */
+/** Where a profile's gateway answers, and the key it reads with, typed out or as `!command` that prints it. The key never leaves the host. */
 export interface GatewayAddress {
   url: string;
   key: string;
@@ -79,8 +80,10 @@ const textOf = (value: unknown) => (typeof value === "string" && value ? value :
 /** What went wrong asking the gateway, in words that name neither the key nor what the gateway said back. */
 export class GatewayProblem extends Error {}
 
+const isRefusal = (status: number) => status === 401 || status === 403;
+
 function problemOfStatus(status: number, path: string, url: string) {
-  if (status === 401 || status === 403) return new GatewayProblem(`The gateway refused the access key (HTTP ${status}).`);
+  if (isRefusal(status)) return new GatewayProblem(`The gateway refused the access key (HTTP ${status}).`);
   if (status === 404) return new GatewayProblem(`${url} has no ${path}: is it a LiteLLM proxy?`);
   return new GatewayProblem(`The gateway answered HTTP ${status} to ${path}.`);
 }
@@ -96,15 +99,22 @@ function problemOfFailure(error: unknown, url: string) {
 /** Where the proxy's own routes are: an OpenAI-style address ending in /v1 has them at its root. */
 export const baseOf = (url: string) => url.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
 
-async function getJson({ url, key }: GatewayAddress, path: string, query: Record<string, string | number> = {}): Promise<Json> {
-  const base = baseOf(url);
+async function getJson(address: GatewayAddress, path: string, query: Record<string, string | number> = {}, retried = false): Promise<Json> {
+  const base = baseOf(address.url);
   const search = new URLSearchParams(Object.entries(query).map(([name, value]) => [name, String(value)]));
   const target = `${base}${path}${search.size > 0 ? `?${search}` : ""}`;
+  const keySent = accessKeyOf(address.key);
+  const key = await keySent;
   let response: Response;
   try {
     response = await fetch(target, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, signal: AbortSignal.timeout(ANSWER_MS) });
   } catch (error) {
     throw problemOfFailure(error, base);
+  }
+  if (isRefusal(response.status) && commandOf(address.key) !== null && !retried) {
+    await response.body?.cancel();
+    forgetAccessKey(address.key, keySent);
+    return getJson(address, path, query, true);
   }
   if (!response.ok) {
     await response.body?.cancel();
@@ -123,11 +133,12 @@ export async function versionOf(address: GatewayAddress): Promise<string | null>
 /** The key as the proxy knows it; its id is the proxy's hash of it, never the key itself, which a proxy may echo back. */
 export async function keyInfoOf(address: GatewayAddress): Promise<KeyInfo> {
   const answer = await getJson(address, "/key/info");
+  const sent = await accessKeyOf(address.key);
   const info = isObject(answer.info) ? answer.info : {};
   return {
     alias: textOf(info.key_alias) ?? textOf(info.key_name),
     userId: textOf(info.user_id),
-    keyId: [textOf(answer.key), textOf(info.token)].find((id) => id !== null && id !== address.key.trim()) ?? null,
+    keyId: [textOf(answer.key), textOf(info.token)].find((id) => id !== null && id !== sent) ?? null,
     spend: typeof info.spend === "number" ? info.spend : null,
     maxBudget: typeof info.max_budget === "number" ? info.max_budget : null,
     budgetDuration: textOf(info.budget_duration),

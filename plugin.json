@@ -2,7 +2,7 @@
   "name": "litellm",
   "title": "LiteLLM",
   "icon": "icon.svg",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "api": 20,
   "canvas": { "host": "host.ts", "view": "view.js" },
   "profileSettings": [
@@ -27,7 +27,7 @@
     {
       "id": "key",
       "label": "Access key",
-      "hint": "A key of yours on the proxy. It reads your spend; it never leaves Mirador's host.",
+      "hint": "A key of yours on the proxy, or !command that prints it, such as !security find-generic-password -s ANTHROPIC_AUTH_TOKEN -w. It reads your spend; it never leaves Mirador's host.",
       "kind": "secret",
       "fallsBackTo": "ANTHROPIC_AUTH_TOKEN",
       "shownWhen": "gateway",
